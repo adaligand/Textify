@@ -54,13 +54,37 @@
         box-sizing: border-box;
         align-items: center; 
         justify-content: space-between; 
+        gap: 10px;
     }
-    .call-left { flex: 1; display: flex; justify-content: flex-start; align-items: center; }
-    .call-center { flex: 1; text-align: center; }
+    .call-left { flex: 1; display: flex; justify-content: flex-start; align-items: center; gap: 12px; }
+    .call-center { flex: 2; text-align: center; }
     .call-right { flex: 1; display: flex; justify-content: flex-end; align-items: center; }
 
     .call-label { font-size: 15px; font-weight: bold; color: #3b82f6; text-transform: uppercase; letter-spacing: 0.5px; }
     .call-word { font-size: 24px; font-weight: bold; color: #1d4ed8; }
+
+    .timer-badge {
+        background-color: #dbeafe;
+        color: #1e40af;
+        border: 1px solid #93c5fd;
+        padding: 5px 12px;
+        border-radius: 20px;
+        font-size: 15px;
+        font-weight: bold;
+        white-space: nowrap;
+        transition: background-color 0.3s, color 0.3s;
+    }
+    .timer-badge.warning {
+        background-color: #fef3c7;
+        color: #b45309;
+        border-color: #fcd34d;
+    }
+    .timer-badge.danger {
+        background-color: #fee2e2;
+        color: #b91c1c;
+        border-color: #fca5a5;
+        animation: pulse 0.6s infinite alternate;
+    }
     
     .btn-blue { 
         display: inline-flex !important;
@@ -72,6 +96,7 @@
         font-size: 16px !important;
         padding: 10px 20px !important;
         border-radius: 8px !important;
+        white-space: nowrap;
     }
     .btn-blue:hover { 
         background-color: #2b6cb0 !important; 
@@ -89,8 +114,18 @@
         width: 100%;
         max-width: 985px;
     }
-    .player-card { background: #fcfcfc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 18px; flex: 1 1 300px; max-width: 480px; box-shadow: 0 2px 5px rgba(0,0,0,0.04); box-sizing: border-box; }
-    .player-title { font-size: 20px; font-weight: bold; text-align: center; margin-bottom: 14px; color: #2d3748; }
+    .player-card { background: #fcfcfc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 18px; flex: 1 1 300px; max-width: 480px; box-shadow: 0 2px 5px rgba(0,0,0,0.04); box-sizing: border-box; transition: opacity 0.3s ease; }
+    .player-card.eliminated { opacity: 0.65; background-color: #fff5f5; border-color: #feb2b2; }
+    
+    .player-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        margin-bottom: 14px;
+        padding: 0 4px;
+    }
+    .player-title { font-size: 20px; font-weight: bold; color: #2d3748; }
+    .player-lives { font-size: 18px; letter-spacing: 2px; font-weight: bold; }
     
     .bingo-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
     .bingo-tile { height: 70px; font-size: 16px; font-weight: bold; border-radius: 8px; border: 1px solid #cbd5e0; background-color: #ffffff; cursor: pointer; display: flex; align-items: center; justify-content: center; text-align: center; padding: 6px; word-break: break-word; transition: all 0.2s ease; margin: 0; }
@@ -122,7 +157,7 @@
 
 <div class="container">
     <div class="title">Bingo</div>
-    <div class="subtitle" id="gameSubtitle">Match the called words with their translations to get 3 in a row!</div>
+    <div class="subtitle" id="gameSubtitle">Match the called words with their translations to get 3 in a row! (3 Lives • 30s per word)</div>
 
     <div class="setup-panel" id="setupPanel">
         <div id="loadingStatus" class="loading-message">Loading activity vocabulary... ⏳</div>
@@ -136,12 +171,13 @@
     <div class="call-box" id="callBox">
         <div class="call-left">
             <span class="call-label">CALL:</span>
+            <span class="timer-badge" id="turnTimer">⏱️ 30s</span>
         </div>
         <div class="call-center">
             <span class="call-word" id="currentCallWord">---</span>
         </div>
         <div class="call-right">
-            <button class="btn btn-blue" id="nextCallBtn" onclick="drawNextWord()">🎲 Draw Next Word</button>
+            <button class="btn btn-blue" id="nextCallBtn" onclick="drawNextWord()">🎲 Next Word</button>
         </div>
     </div>
 
@@ -181,6 +217,14 @@ let selectedGameMode = 'vs_computer';
 
 let totalAttempts = 0;
 let correctAttempts = 0;
+
+// Timer state
+const TURN_TIME_LIMIT = 30;
+let timeRemaining = TURN_TIME_LIMIT;
+let turnTimerInterval = null;
+
+// Lives state
+const MAX_LIVES = 3;
 
 const LEADERBOARD_API_URL = "https://script.google.com/macros/s/AKfycbzasoQX0sQoLfpK9Uoup_d-IvuEaAKoJvHi79hZKf5qsVei8XP_CxvE5IQcdlrxE0DfHA/exec";
 const GAME_NAME = "Bingo";
@@ -251,7 +295,6 @@ if (!sheetUrl) {
                     loadingEl.textContent = `⚠️ Spreadsheet only loaded ${vocabList.length} item(s) from Columns B & C. At least 9 items are required for 3x3 Bingo!`;
                 }
             } else {
-                // Vocabulary ready: hide loading status and display mode selection
                 if (loadingEl) loadingEl.style.display = "none";
                 if (modeEl) modeEl.style.display = "flex";
             }
@@ -267,8 +310,55 @@ if (!sheetUrl) {
     });
 }
 
+function stopTurnTimer() {
+    if (turnTimerInterval) {
+        clearInterval(turnTimerInterval);
+        turnTimerInterval = null;
+    }
+}
+
+function startTurnTimer() {
+    stopTurnTimer();
+    timeRemaining = TURN_TIME_LIMIT;
+    updateTimerUI();
+
+    turnTimerInterval = setInterval(() => {
+        if (!gameActive) {
+            stopTurnTimer();
+            return;
+        }
+        timeRemaining--;
+        updateTimerUI();
+
+        if (timeRemaining <= 0) {
+            stopTurnTimer();
+            drawNextWord();
+        }
+    }, 1000);
+}
+
+function updateTimerUI() {
+    const timerEl = document.getElementById('turnTimer');
+    if (!timerEl) return;
+
+    timerEl.textContent = `⏱️ ${timeRemaining}s`;
+    timerEl.classList.remove('warning', 'danger');
+
+    if (timeRemaining <= 5) {
+        timerEl.classList.add('danger');
+    } else if (timeRemaining <= 10) {
+        timerEl.classList.add('warning');
+    }
+}
+
+function renderLivesDisplay(lives) {
+    if (lives <= 0) return '<span style="color:#e53e3e; font-size:14px;">💔 Eliminated</span>';
+    return '❤️'.repeat(lives) + '🖤'.repeat(MAX_LIVES - lives);
+}
+
 function resetSetup() {
     gameActive = false;
+    stopTurnTimer();
     document.getElementById('setupPanel').style.display = "flex";
     document.getElementById('callBox').style.display = "none";
     document.getElementById('boardsContainer').style.display = "flex";
@@ -324,17 +414,32 @@ function startBingoGame(mode) {
             name: playerName,
             isComputer: isComp,
             words: boardWords,
-            marked: new Array(9).fill(false)
+            marked: new Array(9).fill(false),
+            lives: MAX_LIVES,
+            eliminated: false
         });
 
         const cardDiv = document.createElement('div');
         cardDiv.className = 'player-card';
         cardDiv.id = `player-card-${p}`;
         
+        const headerDiv = document.createElement('div');
+        headerDiv.className = 'player-header';
+
         const titleDiv = document.createElement('div');
         titleDiv.className = 'player-title';
         titleDiv.textContent = playerName;
-        cardDiv.appendChild(titleDiv);
+        headerDiv.appendChild(titleDiv);
+
+        if (!isComp) {
+            const livesDiv = document.createElement('div');
+            livesDiv.className = 'player-lives';
+            livesDiv.id = `lives-${p}`;
+            livesDiv.innerHTML = renderLivesDisplay(MAX_LIVES);
+            headerDiv.appendChild(livesDiv);
+        }
+
+        cardDiv.appendChild(headerDiv);
 
         const gridDiv = document.createElement('div');
         gridDiv.className = 'bingo-grid';
@@ -366,6 +471,9 @@ function drawNextWord() {
     currentCalledWord = callerDeck.pop();
     document.getElementById('currentCallWord').textContent = currentCalledWord.english;
 
+    // Reset and start the 30-second countdown for this word
+    startTurnTimer();
+
     playerBoardsData.forEach(player => {
         if (player.isComputer && gameActive) {
             const randomDelay = Math.random() * 700 + 400;
@@ -378,7 +486,7 @@ function handleTileClick(playerIdx, tileIdx, item) {
     if (!gameActive) return;
     const player = playerBoardsData[playerIdx];
 
-    if (player.isComputer || player.marked[tileIdx]) return;
+    if (player.isComputer || player.marked[tileIdx] || player.eliminated) return;
 
     totalAttempts++;
 
@@ -391,6 +499,35 @@ function handleTileClick(playerIdx, tileIdx, item) {
         const tile = document.getElementById(`tile-${playerIdx}-${tileIdx}`);
         tile.classList.add('incorrect-flash');
         setTimeout(() => tile.classList.remove('incorrect-flash'), 500);
+
+        // Deduct 1 life
+        player.lives = Math.max(0, player.lives - 1);
+        const livesEl = document.getElementById(`lives-${playerIdx}`);
+        if (livesEl) {
+            livesEl.innerHTML = renderLivesDisplay(player.lives);
+        }
+
+        if (player.lives === 0) {
+            handlePlayerOutOfLives(playerIdx);
+        }
+    }
+}
+
+function handlePlayerOutOfLives(playerIdx) {
+    const player = playerBoardsData[playerIdx];
+    player.eliminated = true;
+
+    const cardEl = document.getElementById(`player-card-${playerIdx}`);
+    if (cardEl) cardEl.classList.add('eliminated');
+
+    // In 1vComputer, losing all lives immediately gives the Computer the win
+    if (selectedGameMode === 'vs_computer') {
+        const computerIdx = playerBoardsData.findIndex(p => p.isComputer);
+        triggerWin(computerIdx, [], `${player.name} ran out of lives! ${playerBoardsData[computerIdx].name} Wins!`);
+    } else {
+        // In 2-player mode, if one player loses all lives, the other player wins
+        const otherIdx = playerIdx === 0 ? 1 : 0;
+        triggerWin(otherIdx, [], `${player.name} ran out of lives! 🎉 ${playerBoardsData[otherIdx].name} Wins!`);
     }
 }
 
@@ -433,8 +570,9 @@ function checkBingo(playerIdx) {
     }
 }
 
-function triggerWin(playerIdx, winningPattern) {
+function triggerWin(playerIdx, winningPattern, customMessage = null) {
     gameActive = false;
+    stopTurnTimer();
     const winner = playerBoardsData[playerIdx];
 
     winningPattern.forEach(idx => {
@@ -454,7 +592,7 @@ function triggerWin(playerIdx, winningPattern) {
         document.getElementById('gameSubtitle').style.display = "none";
         document.getElementById('googleBtnContainer').innerHTML = "";
 
-        document.getElementById('winnerAnnouncement').textContent = `🎉 BINGO! ${winner.name} Wins!`;
+        document.getElementById('winnerAnnouncement').textContent = customMessage || `🎉 BINGO! ${winner.name} Wins!`;
         document.getElementById('resultSection').style.display = "block";
 
         if (selectedGameMode === 'vs_computer') {
